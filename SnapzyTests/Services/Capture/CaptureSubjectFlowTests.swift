@@ -206,6 +206,48 @@ final class CaptureSubjectFlowTests: XCTestCase {
 }
 
 @MainActor
+final class CaptureSubjectOverlayViewTests: XCTestCase {
+  func testCameraHiddenUntilPointerHoversLockedPreview() throws {
+    let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+    let frame = CGRect(x: screen.frame.minX + 40, y: screen.frame.minY + 40, width: 520, height: 360)
+    let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.setFrame(frame, display: false)
+    let view = CaptureSubjectOverlayView(frame: CGRect(origin: .zero, size: frame.size))
+    window.contentView = view
+    defer { window.close() }
+
+    let previewRect = CGRect(x: frame.minX + 90, y: frame.minY + 80, width: 180, height: 120)
+    let image = try XCTUnwrap(TestImageFactory.solidColor(width: 180, height: 120))
+    view.updatePreview(
+      CaptureSubjectSnappedPreview(
+        rect: previewRect,
+        image: image,
+        pixelSize: previewRect.size,
+        displayID: screen.displayID ?? 1,
+        selectionContext: nil
+      )
+    )
+
+    XCTAssertFalse(view.isCameraVisible)
+    XCTAssertFalse(view.isSelectionHovered)
+
+    view.setPointer(CGPoint(x: previewRect.minX + 10, y: previewRect.minY + 10))
+    XCTAssertTrue(view.isSelectionHovered)
+    XCTAssertTrue(view.isCameraVisible)
+    XCTAssertFalse(view.isCameraHovered)
+
+    view.setPointer(CGPoint(x: previewRect.midX, y: previewRect.midY))
+    XCTAssertTrue(view.isCameraVisible)
+    XCTAssertTrue(view.isCameraHovered)
+
+    view.setPointer(CGPoint(x: previewRect.maxX + 48, y: previewRect.maxY + 48))
+    XCTAssertFalse(view.isSelectionHovered)
+    XCTAssertFalse(view.isCameraVisible)
+    XCTAssertFalse(view.isCameraHovered)
+  }
+}
+
+@MainActor
 final class FakeCaptureSubjectPerformer: CaptureSubjectCapturePerforming {
   private(set) var capturedPreviews: [CaptureSubjectSnappedPreview] = []
 
