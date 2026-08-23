@@ -3,7 +3,7 @@
 //  Snapzy
 //
 //  PixelSnap-style object bounds: flood-fill background from the search
-//  corners, then return the tight box of the remaining pixels.
+//  corners, then return the tight box of the largest remaining object.
 //
 
 import CoreGraphics
@@ -11,14 +11,19 @@ import Foundation
 
 enum PixelObjectSnapper: Sendable {
   struct Options: Equatable, Sendable {
-    /// Per-channel RGB delta for background flood-fill. High on purpose so
-    /// noisy or slightly shaded backgrounds still peel away from the object.
-    var colorTolerance: UInt8 = 112
+    /// Maximum per-channel RGB delta the ladder is allowed to try.
+    /// Keep this well below a "eat the object" threshold so similar-colored
+    /// subjects still snap instead of being classified as background.
+    var colorTolerance: UInt8 = 64
+    /// Tried in order; the first pass that finds a distinct inset object wins.
+    /// Walking up from a tight match peels noisy backgrounds without starting
+    /// at a tolerance so high that the subject itself floods away.
+    var colorToleranceLadder: [UInt8] = [18, 26, 36, 48, 64]
     var minSide: Int = 4
     var minArea: Int = 16
     /// If remaining content covers this much of the search rect, treat it as
     /// "no distinct object" and leave the original selection alone.
-    var fullFillRatio: CGFloat = 0.995
+    var fullFillRatio: CGFloat = 0.97
     var maxAnalysisDimension: Int = 512
   }
 
@@ -46,25 +51,37 @@ enum PixelObjectSnapper: Sendable {
       return nil
     }
 
-    guard let local = tightBounds(
-      pixels: pixels,
-      width: analysisWidth,
-      height: analysisHeight,
-      options: options
-    ) else { return nil }
+    let ladder = options.colorToleranceLadder.filter { $0 <= options.colorTolerance }
+    let tolerances = ladder.isEmpty ? [options.colorTolerance] : ladder
 
-    let scaleX = clamped.width / CGFloat(analysisWidth)
-    let scaleY = clamped.height / CGFloat(analysisHeight)
-    let mapped = CGRect(
-      x: clamped.minX + local.minX * scaleX,
-      y: clamped.minY + local.minY * scaleY,
-      width: local.width * scaleX,
-      height: local.height * scaleY
-    ).integral.intersection(clamped)
+    var fallback: CGRect?
+    for tolerance in tolerances {
+      var pass = options
+      pass.colorTolerance = tolerance
+      guard let local = tightBounds(
+        pixels: pixels,
+        width: analysisWidth,
+        height: analysisHeight,
+        options: pass
+      ) else { continue }
 
-    guard mapped.width >= CGFloat(options.minSide),
-          mapped.height >= CGFloat(options.minSide) else { return nil }
-    return mapped
+      let mapped = mapBounds(
+        local,
+        analysisWidth: analysisWidth,
+        analysisHeight: analysisHeight,
+        clamped: clamped
+      )
+      guard let mapped,
+            mapped.width >= CGFloat(options.minSide),
+            mapped.height >= CGFloat(options.minSide) else { continue }
+
+      if isDistinctInset(mapped, in: clamped, ratio: options.fullFillRatio) {
+        return mapped
+      }
+      fallback = mapped
+    }
+
+    return fallback
   }
 
   // MARK: - Rasterization
@@ -91,7 +108,7 @@ enum PixelObjectSnapper: Sendable {
     return didDraw ? pixels : nil
   }
 
-  // MARK: - Flood fill
+  // MARK: - Flood fill + largest component
 
   private nonisolated static func tightBounds(
     pixels: [UInt8],
@@ -114,34 +131,114 @@ enum PixelObjectSnapper: Sendable {
       )
     }
 
-    var minX = width
-    var minY = height
-    var maxX = -1
-    var maxY = -1
-    var contentCount = 0
+    guard let component = largestContentComponent(
+      isBackground: isBackground,
+      width: width,
+      height: height
+    ) else { return nil }
+
+    guard component.count >= options.minArea,
+          component.rect.width >= CGFloat(options.minSide),
+          component.rect.height >= CGFloat(options.minSide) else { return nil }
+
+    let fillRatio = CGFloat(component.count) / CGFloat(count)
+    if fillRatio >= options.fullFillRatio { return nil }
+
+    return component.rect
+  }
+
+  private nonisolated static func largestContentComponent(
+    isBackground: [UInt8],
+    width: Int,
+    height: Int
+  ) -> (rect: CGRect, count: Int)? {
+    let count = width * height
+    var seen = [UInt8](repeating: 0, count: count)
+    var bestCount = 0
+    var best = CGRect.null
+
     for y in 0..<height {
       let row = y * width
       for x in 0..<width {
-        if isBackground[row + x] == 0 {
-          contentCount += 1
-          if x < minX { minX = x }
-          if y < minY { minY = y }
-          if x > maxX { maxX = x }
-          if y > maxY { maxY = y }
+        let start = row + x
+        if isBackground[start] != 0 || seen[start] != 0 { continue }
+
+        var stack = [start]
+        seen[start] = 1
+        var minX = x
+        var minY = y
+        var maxX = x
+        var maxY = y
+        var componentCount = 0
+
+        while !stack.isEmpty {
+          let index = stack.removeLast()
+          componentCount += 1
+          let cx = index % width
+          let cy = index / width
+          if cx < minX { minX = cx }
+          if cy < minY { minY = cy }
+          if cx > maxX { maxX = cx }
+          if cy > maxY { maxY = cy }
+
+          let neighbors = [
+            cx > 0 ? index - 1 : -1,
+            cx + 1 < width ? index + 1 : -1,
+            cy > 0 ? index - width : -1,
+            cy + 1 < height ? index + width : -1,
+          ]
+          for neighbor in neighbors where neighbor >= 0 {
+            if seen[neighbor] != 0 || isBackground[neighbor] != 0 { continue }
+            seen[neighbor] = 1
+            stack.append(neighbor)
+          }
+        }
+
+        if componentCount > bestCount {
+          bestCount = componentCount
+          best = CGRect(
+            x: minX,
+            y: minY,
+            width: maxX - minX + 1,
+            height: maxY - minY + 1
+          )
         }
       }
     }
 
-    guard contentCount >= options.minArea,
-          maxX >= minX, maxY >= minY else { return nil }
-    let boxWidth = maxX - minX + 1
-    let boxHeight = maxY - minY + 1
-    guard boxWidth >= options.minSide, boxHeight >= options.minSide else { return nil }
+    guard bestCount > 0, !best.isNull else { return nil }
+    return (best, bestCount)
+  }
 
-    let fillRatio = CGFloat(contentCount) / CGFloat(count)
-    if fillRatio >= options.fullFillRatio { return nil }
+  private nonisolated static func mapBounds(
+    _ local: CGRect,
+    analysisWidth: Int,
+    analysisHeight: Int,
+    clamped: CGRect
+  ) -> CGRect? {
+    guard analysisWidth > 0, analysisHeight > 0 else { return nil }
+    let scaleX = clamped.width / CGFloat(analysisWidth)
+    let scaleY = clamped.height / CGFloat(analysisHeight)
+    return CGRect(
+      x: clamped.minX + local.minX * scaleX,
+      y: clamped.minY + local.minY * scaleY,
+      width: local.width * scaleX,
+      height: local.height * scaleY
+    ).integral.intersection(clamped)
+  }
 
-    return CGRect(x: minX, y: minY, width: boxWidth, height: boxHeight)
+  private nonisolated static func isDistinctInset(
+    _ box: CGRect,
+    in search: CGRect,
+    ratio: CGFloat
+  ) -> Bool {
+    let searchArea = max(search.width * search.height, 1)
+    let boxArea = box.width * box.height
+    guard boxArea / searchArea <= ratio else { return false }
+    return box.minX > search.minX
+      || box.minY > search.minY
+      || box.maxX < search.maxX
+      || box.maxY < search.maxY
   }
 
   private nonisolated static func floodFill(
