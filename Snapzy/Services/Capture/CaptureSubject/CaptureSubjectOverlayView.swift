@@ -40,6 +40,10 @@ final class CaptureSubjectOverlayView: NSView {
 
   private static let cameraButtonSize: CGFloat = 36
 
+  static func shouldShowCamera(hasLockedPreview: Bool, pointerInSelection: Bool) -> Bool {
+    hasLockedPreview && pointerInSelection
+  }
+
   private var disabledActions: [String: CAAction] {
     [
       "bounds": NSNull(),
@@ -310,7 +314,10 @@ final class CaptureSubjectOverlayView: NSView {
     }
 
     updateDimensionBadges(for: localRect)
-    updateCamera(in: localRect, visible: isLocked && isSelectionHovered)
+    updateCamera(
+      in: localRect,
+      visible: Self.shouldShowCamera(hasLockedPreview: isLocked, pointerInSelection: isSelectionHovered)
+    )
     updateAccessibility(isLocked: isLocked)
   }
 
@@ -389,7 +396,7 @@ final class CaptureSubjectOverlayView: NSView {
   }
 
   var isCameraVisible: Bool {
-    currentPreview != nil && isSelectionHovered
+    Self.shouldShowCamera(hasLockedPreview: currentPreview != nil, pointerInSelection: isSelectionHovered)
   }
 
   private func updateHover(at localPoint: CGPoint?) {
