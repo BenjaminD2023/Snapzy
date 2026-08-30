@@ -25,6 +25,7 @@ final class CaptureSubjectOverlayView: NSView {
   private(set) var currentPreview: CaptureSubjectSnappedPreview?
   private(set) var currentDragRect: CGRect?
   private(set) var isCameraHovered = false
+  private(set) var isSelectionHovered = false
   private(set) var borderLayer: CAShapeLayer!
   private(set) var innerBorderLayer: CAShapeLayer!
   private var previewImageLayer: CALayer!
@@ -38,6 +39,10 @@ final class CaptureSubjectOverlayView: NSView {
   private var pointerLocation: CGPoint?
 
   private static let cameraButtonSize: CGFloat = 36
+
+  static func shouldShowCamera(hasLockedPreview: Bool, pointerInSelection: Bool) -> Bool {
+    hasLockedPreview && pointerInSelection
+  }
 
   private var disabledActions: [String: CAAction] {
     [
@@ -67,7 +72,7 @@ final class CaptureSubjectOverlayView: NSView {
   override func resetCursorRects() {
     super.resetCursorRects()
     addCursorRect(bounds, cursor: NSCursor.vectorScreenshotCrosshairHighContrast)
-    if let local = localCameraRect {
+    if isCameraVisible, let local = localCameraRect {
       addCursorRect(local, cursor: .pointingHand)
     }
   }
@@ -121,7 +126,10 @@ final class CaptureSubjectOverlayView: NSView {
   }
 
   override func mouseUp(with event: NSEvent) {
+    let local = convert(event.locationInWindow, from: nil)
+    pointerLocation = local
     delegate?.captureSubjectOverlayView(self, mouseUpAt: screenPoint(for: event))
+    updateHover(at: local)
   }
 
   override func keyDown(with event: NSEvent) {
@@ -141,9 +149,11 @@ final class CaptureSubjectOverlayView: NSView {
     if preview != nil { currentDragRect = nil }
     if preview == nil {
       isCameraHovered = false
+      isSelectionHovered = false
       pointerLocation = nil
     }
     window?.invalidateCursorRects(for: self)
+    updateHover(at: pointerLocation)
     rebuildTransaction()
   }
 
@@ -304,7 +314,10 @@ final class CaptureSubjectOverlayView: NSView {
     }
 
     updateDimensionBadges(for: localRect)
-    updateCamera(in: localRect, visible: isLocked)
+    updateCamera(
+      in: localRect,
+      visible: Self.shouldShowCamera(hasLockedPreview: isLocked, pointerInSelection: isSelectionHovered)
+    )
     updateAccessibility(isLocked: isLocked)
   }
 
@@ -382,12 +395,21 @@ final class CaptureSubjectOverlayView: NSView {
     cameraIconLayer.isHidden = false
   }
 
+  var isCameraVisible: Bool {
+    Self.shouldShowCamera(hasLockedPreview: currentPreview != nil, pointerInSelection: isSelectionHovered)
+  }
+
   private func updateHover(at localPoint: CGPoint?) {
-    let hovered = localPoint.flatMap { point in
-      localCameraRect?.insetBy(dx: -4, dy: -4).contains(point)
+    let selectionHovered = localPoint.flatMap { point in
+      localPreviewRect?.contains(point)
     } ?? false
-    guard hovered != isCameraHovered else { return }
-    isCameraHovered = hovered
+    let cameraHovered = selectionHovered && (localPoint.flatMap { point in
+      localCameraRect?.insetBy(dx: -4, dy: -4).contains(point)
+    } ?? false)
+    guard selectionHovered != isSelectionHovered || cameraHovered != isCameraHovered else { return }
+    isSelectionHovered = selectionHovered
+    isCameraHovered = cameraHovered
+    window?.invalidateCursorRects(for: self)
     rebuildTransaction()
   }
 
@@ -444,7 +466,9 @@ final class CaptureSubjectOverlayView: NSView {
 
   private func cursor(for event: NSEvent) -> NSCursor {
     let point = convert(event.locationInWindow, from: nil)
-    if let localCameraRect, localCameraRect.insetBy(dx: -4, dy: -4).contains(point) {
+    if isCameraVisible,
+       let localCameraRect,
+       localCameraRect.insetBy(dx: -4, dy: -4).contains(point) {
       return .pointingHand
     }
     return NSCursor.vectorScreenshotCrosshairHighContrast

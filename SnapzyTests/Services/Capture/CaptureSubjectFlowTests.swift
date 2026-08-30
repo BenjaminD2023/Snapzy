@@ -207,6 +207,23 @@ final class CaptureSubjectFlowTests: XCTestCase {
   }
 }
 
+final class CaptureSubjectOverlayViewTests: XCTestCase {
+  func testCameraVisibleOnlyWhenPointerHoversLockedPreview() {
+    XCTAssertFalse(
+      CaptureSubjectOverlayView.shouldShowCamera(hasLockedPreview: false, pointerInSelection: false)
+    )
+    XCTAssertFalse(
+      CaptureSubjectOverlayView.shouldShowCamera(hasLockedPreview: false, pointerInSelection: true)
+    )
+    XCTAssertFalse(
+      CaptureSubjectOverlayView.shouldShowCamera(hasLockedPreview: true, pointerInSelection: false)
+    )
+    XCTAssertTrue(
+      CaptureSubjectOverlayView.shouldShowCamera(hasLockedPreview: true, pointerInSelection: true)
+    )
+  }
+}
+
 @MainActor
 final class FakeCaptureSubjectPerformer: CaptureSubjectCapturePerforming {
   private(set) var capturedPreviews: [CaptureSubjectSnappedPreview] = []
