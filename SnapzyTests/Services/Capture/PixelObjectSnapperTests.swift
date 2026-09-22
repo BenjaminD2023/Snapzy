@@ -97,6 +97,61 @@ final class PixelObjectSnapperTests: XCTestCase {
     )
     XCTAssertEqual(bounds, CGRect(x: 20, y: 20, width: 30, height: 24))
   }
+
+  func testStrayCornerNoiseDoesNotExpandBounds() throws {
+    let image = try XCTUnwrap(
+      TestImageFactory.solidWithRects(
+        width: 100,
+        height: 80,
+        backgroundGray: 255,
+        rects: [
+          (rect: CGRect(x: 20, y: 15, width: 40, height: 30), gray: 0),
+          (rect: CGRect(x: 98, y: 78, width: 2, height: 2), gray: 10),
+        ]
+      )
+    )
+
+    let bounds = try XCTUnwrap(
+      PixelObjectSnapper.objectBounds(
+        in: image,
+        searchRect: CGRect(x: 0, y: 0, width: 100, height: 80)
+      )
+    )
+
+    XCTAssertEqual(bounds, CGRect(x: 20, y: 15, width: 40, height: 30))
+  }
+
+  func testSimilarObjectIsNotEatenByDefaultTolerance() throws {
+    let image = try XCTUnwrap(
+      TestImageFactory.solidWithRects(
+        width: 80,
+        height: 80,
+        backgroundGray: 200,
+        rects: [(rect: CGRect(x: 18, y: 16, width: 36, height: 28), gray: 160)]
+      )
+    )
+
+    let bounds = try XCTUnwrap(
+      PixelObjectSnapper.objectBounds(
+        in: image,
+        searchRect: CGRect(x: 0, y: 0, width: 80, height: 80)
+      )
+    )
+    XCTAssertEqual(bounds, CGRect(x: 18, y: 16, width: 36, height: 28))
+
+    let loose = PixelObjectSnapper.Options(
+      colorTolerance: 112,
+      colorToleranceLadder: [112]
+    )
+    XCTAssertNil(
+      PixelObjectSnapper.objectBounds(
+        in: image,
+        searchRect: CGRect(x: 0, y: 0, width: 80, height: 80),
+        options: loose
+      ),
+      "A 112-delta flood fill treats the object as background and fails to snap"
+    )
+  }
 }
 
 final class CaptureSubjectGeometryTests: XCTestCase {
